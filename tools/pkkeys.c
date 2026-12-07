@@ -34,11 +34,15 @@ void pkkeys_reset(pkkeys *k)
 {
 	const dev_input *in = k->in;
 	const in_button mk0 = k->mk[0], mk1 = k->mk[1];
+	const bool select_menu = k->select_menu;
+	const int select_menu_ms = k->select_menu_ms;
 
 	pkkeys_init(k);
 	if (in) k->in = in;
 	k->mk[0] = mk0;
 	k->mk[1] = mk1;
+	k->select_menu = select_menu;
+	k->select_menu_ms = select_menu_ms;
 }
 
 void pkkeys_use(pkkeys *k, const dev_input *in)
@@ -53,11 +57,55 @@ void pkkeys_menu_keys(pkkeys *k, in_button shot, in_button lock)
 	k->mk[MK_LOCK] = lock;
 }
 
+void pkkeys_select_menu(pkkeys *k, bool on, int ms)
+{
+	k->select_menu = on;
+	k->select_menu_ms = ms > 0 ? ms : 2000;
+	if (!on) {
+		if (k->sel_menu) k->menu_held = false;
+		k->sel_held = k->sel_armed = k->sel_fired = false;
+		k->sel_menu = false;
+		k->sel_other_ms = 0;
+	}
+}
+
+bool pkkeys_select_hold(pkkeys *k, int64_t now_ms)
+{
+	if (!k->select_menu || !k->sel_armed || k->sel_fired) return false;
+	/* A release or another button still queued decides it first */
+	if (k->nwaiting) return false;
+	if (now_ms - k->sel_down_ms < k->select_menu_ms) return false;
+	/* A real MENU came under it (a handheld with both): its own */
+	if (k->menu_held) { k->sel_armed = false; return false; }
+	k->sel_armed = false;
+	k->sel_fired = true;
+	k->sel_menu = true;
+	/* SELECT is MENU from now until it is let go: the chords under it are
+	 * the key's, a volume key is the backlight, and its release is the
+	 * key's tap (menu_tapped) unless one of them took it */
+	k->menu_held = true;
+	k->menu_armed = true;
+	return true;
+}
+
+void pkkeys_select_state(pkkeys *k, bool down)
+{
+	k->sel_held = down;
+	k->sel_armed = false;
+	k->sel_fired = down;   /* a SELECT found held is not a new press */
+	k->sel_menu = false;   /* nor a MENU: its hold was not seen */
+	k->sel_other_ms = 0;
+}
+
 /* The button `code` is on the handheld, IN_NONE for none */
 static in_button button_of(const pkkeys *k, uint16_t code)
 {
 	return dev_button_of_code(k->in ? k->in : &PIXEL2_IN, code);
 }
+
+/* A button pressed this close to SELECT is pressed with it, as Diatom's
+ * CHORD_LEAD_MS has it (diatom/src/chord.h) */
+#define SEL_CHORD_MS 100
 
 /* One event, in its turn. A volume key keeps what it went down as until it
  * comes up, as src/device/pixel2.c's vol_as does: let go of MENU first and the
@@ -73,6 +121,46 @@ static int handle(pkkeys *k, const pk_key *e, int64_t now_ms, pk_step *out, int 
 	const in_button b = button_of(k, e->code);
 
 	if (e->value == 2) return 0;
+	/* SELECT alone held: the R36H's MENU, as Diatom reads it
+	 * (diatom/src/chord.c). A button pressed with SELECT or under it before
+	 * the hold makes it a chord; a button already held from before (the
+	 * d-pad in a game) does not, so play goes on. At the hold SELECT is
+	 * MENU, held (pkkeys_select_hold), and the buttons under it after that
+	 * are MENU's (a volume key the backlight); its own press comes on the
+	 * let-go. A real MENU is the menu's own, never SELECT's. */
+	if (k->select_menu) {
+		if (b == IN_SELECT) {
+			if (e->value) {
+				if (!k->sel_held) {
+					k->sel_held = true;
+					k->sel_fired = false;
+					k->sel_down_ms = now_ms;
+					k->sel_armed = !k->menu_held &&
+					               (k->sel_other_ms == 0 ||
+					                now_ms - k->sel_other_ms > SEL_CHORD_MS);
+				}
+			} else {
+				k->sel_held = false;
+				k->sel_armed = false;
+				if (k->sel_fired) {
+					/* The hold's MENU let go: its tap, unless a
+					 * chord took it (no menu), as MENU's own */
+					k->sel_fired = false;
+					if (k->sel_menu) {
+						k->sel_menu = false;
+						k->menu_held = false;
+						if (k->menu_armed) k->menu_tapped = true;
+						k->menu_armed = false;
+					}
+				}
+			}
+			return 0;
+		}
+		if (b != IN_NONE && b != IN_MENU && e->value) {
+			k->sel_other_ms = now_ms;
+			if (k->sel_held) k->sel_armed = false;
+		}
+	}
 	/* MENU's chord: its button pressed under MENU, which then opens
 	 * nothing (pkkeys_menu_acts) */
 	for (i = 0; i < 2; i++)
@@ -115,9 +203,12 @@ bool pkkeys_relevant(const pkkeys *k, uint16_t code, int32_t value)
 {
 	const in_button b = button_of(k, code);
 
-	return (value == 0 || value == 1) && b != IN_NONE &&
-	       (b == IN_MENU || b == IN_VOLUP || b == IN_VOLDN || b == IN_BRIGHTUP || b == IN_BRIGHTDN ||
-	        b == k->mk[0] || b == k->mk[1]);
+	if ((value != 0 && value != 1) || b == IN_NONE) return false;
+	/* SELECT's hold (the R36H) is alone, so every mapped button has to be
+	 * seen to tell a chord from a hold */
+	if (k->select_menu) return true;
+	return b == IN_MENU || b == IN_VOLUP || b == IN_VOLDN || b == IN_BRIGHTUP || b == IN_BRIGHTDN ||
+	       b == k->mk[0] || b == k->mk[1];
 }
 
 int pkkeys_pass(pkkeys *k, const pk_key *ev, int n, int64_t cutoff_us, int64_t now_ms,
@@ -181,6 +272,13 @@ int pkkeys_wait(const pkkeys *k, int64_t now_ms)
 	int i;
 
 	if (k->nwaiting) return 0;
+	/* SELECT's hold: wake when it is due, even with no event then */
+	if (k->select_menu && k->sel_armed && !k->sel_fired) {
+		int64_t d = k->sel_down_ms + k->select_menu_ms - now_ms;
+
+		if (d < 0) d = 0;
+		w = d;
+	}
 	for (i = 0; i < PK_KEYS; i++) {
 		int64_t d;
 

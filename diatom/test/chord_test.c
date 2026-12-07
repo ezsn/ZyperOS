@@ -182,16 +182,26 @@ static void game_select(void)
 	fill(h, 3, 50, SEL);
 	run(h, 70, ALL);
 	{
+#ifdef DIATOM_SELECT_MENU_MS
+		/* A game button held when SELECT comes is a combo: the game has
+		 * SELECT at once, not after CHORD_HOLD_MS (the hold's rule) */
+		ck((seen[3] & (A | B | START | SEL)) == (A | B | START | SEL),
+		   "A+B+START then SELECT: the game has all four at once");
+#else
 		int wait = (CHORD_HOLD_MS + TURN_MS - 1) / TURN_MS;
 
 		ck(count(3, 3 + wait, SEL) == 0, "A+B+START then SELECT: SELECT waits");
 		ck((seen[3 + wait] & (A | B | START | SEL)) == (A | B | START | SEL),
 		   "and after CHORD_HOLD_MS the game sees all four, the soft reset");
+#endif
 	}
 
+#ifndef DIATOM_SELECT_MENU_MS
 	/* SELECT alone, held: the game's after CHORD_HOLD_MS, held, and a
 	 * shoulder pressed after that is still a hotkey: a player who holds
-	 * SELECT and then looks for R1 gets the save, not an R1 */
+	 * SELECT and then looks for R1 gets the save, not an R1. (A port that
+	 * defines the hold is different: SELECT held alone is MENU there, see
+	 * select_menu() below.) */
 	memset(h, 0, sizeof h);
 	fill(h, 2, 60, SEL);
 	fill(h, 50, 3, R1);
@@ -205,6 +215,7 @@ static void game_select(void)
 		   "and an R1 after it still saves, on its turn");
 		ck(count(50, 53, R1) == 0, "and that R1 is not the game's");
 	}
+#endif
 
 	/* SELECT held long, then A, then R1: A made it the game's SELECT, so
 	 * the shoulders are the game's again */
@@ -229,7 +240,11 @@ static void game_select(void)
 	fill(h, 14, 4, SEL);
 	run(h, 35, ALL);
 	ck(acts_in(0, 35) == 0, "R1 held long, then SELECT: no hotkey");
+#ifdef DIATOM_SELECT_MENU_MS
+	ck(count(14, 18, SEL) == 4, "and the SELECT is the game's from the start");
+#else
 	ck(count(18, 22, SEL) == 4, "and the SELECT is the game's tap");
+#endif
 	ck(count(1, 31, R1) == 30, "and R1 stays the game's throughout");
 }
 
@@ -564,6 +579,62 @@ static void menu_chords(void)
 	ck(!a && !hide, "held across a resume: no press");
 }
 
+#ifdef DIATOM_SELECT_MENU_MS
+/* SELECT held alone is MENU (a port that defines the hold): held from the
+ * hold, its press as it is let go, and what is pressed under it still the
+ * key's, not SELECT's. */
+static void select_menu(void)
+{
+	const int wait = (DIATOM_SELECT_MENU_MS + TURN_MS - 1) / TURN_MS;
+	chord c;
+	chord_out o = { 0 };
+	uint32_t was = 0;
+	int t;
+
+	/* Held alone: MENU, held, and nothing opened yet */
+	chord_reset(&c);
+	for (t = 0; t <= wait; t++) {
+		o = chord_turn(&c, SEL, was, 1000 + (uint64_t)t * TURN_MS, ALL);
+		was = SEL;
+		if (t == wait - 1) ck(!o.menu_held && !o.menu, "before the hold: no MENU yet");
+	}
+	ck(o.menu_held && !o.menu, "SELECT held 2 s: MENU held, nothing opened yet");
+	ck(o.hide & SEL, "SELECT held 2 s: hidden from the game");
+	ck(!(o.give & SEL), "SELECT held 2 s: nothing owed to the game");
+	/* Let go: MENU's press, once */
+	o = chord_turn(&c, 0, SEL, 1000 + (uint64_t)(wait + 1) * TURN_MS, ALL);
+	ck(o.menu && !o.menu_held, "let go: MENU pressed");
+	ck(!(o.hide & SEL) && !o.give, "let go: SELECT up, nothing else");
+	o = chord_turn(&c, 0, 0, 1000 + (uint64_t)(wait + 2) * TURN_MS, ALL);
+	ck(!o.menu && !o.menu_held, "and once");
+
+	/* A shoulder under it is still the key's, not SELECT's */
+	chord_reset(&c);
+	was = 0;
+	for (t = 0; t <= wait; t++) {
+		o = chord_turn(&c, SEL, was, 1000 + (uint64_t)t * TURN_MS, ALL);
+		was = SEL;
+	}
+	o = chord_turn(&c, SEL | L2, SEL, 1000 + (uint64_t)(wait + 1) * TURN_MS, ALL);
+	ck(o.menu_held && !o.menu && !(o.took & L2), "hold, then L2: MENU held, L2 not SELECT's");
+	o = chord_turn(&c, SEL, SEL | L2, 1000 + (uint64_t)(wait + 2) * TURN_MS, ALL);
+	ck(o.menu_held && !o.menu, "hold on: MENU still held");
+	o = chord_turn(&c, 0, SEL, 1000 + (uint64_t)(wait + 3) * TURN_MS, ALL);
+	ck(o.menu, "let go after a chord: the caller decides (main.c)");
+
+	/* A button under SELECT before the hold makes it the game's, no MENU */
+	chord_reset(&c);
+	was = 0;
+	(void)chord_turn(&c, SEL, 0, 1000, ALL);
+	o = chord_turn(&c, SEL | A, SEL, 1000 + TURN_MS, ALL);
+	ck(!o.menu_held, "SELECT+A before the hold: not MENU");
+	for (t = 2; t <= wait; t++)
+		o = chord_turn(&c, SEL | A, SEL | A, 1000 + (uint64_t)t * TURN_MS, ALL);
+	ck(!o.menu_held, "and still not MENU at 2 s");
+	ck(!(o.hide & SEL), "and SELECT is the game's, as it was");
+}
+#endif
+
 int main(void)
 {
 	menu_chords();
@@ -575,6 +646,9 @@ int main(void)
 	presses();
 	keys_from_launcher();
 	taps();
+#ifdef DIATOM_SELECT_MENU_MS
+	select_menu();
+#endif
 	printf("chord: %d passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;
 }

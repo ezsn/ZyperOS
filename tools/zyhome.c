@@ -20,7 +20,11 @@
  *
  * MENU and START are the codes the device's input table maps to them
  * (src/device/<id>_input.h, which mk/cross.mk names for the build), so a
- * handheld that runs it needs no line here. */
+ * handheld that runs it needs no line here. Where the build says the handheld
+ * has no FN key (ZYHOME_SELECT_MENU_MS, the R36H on the R36S build), SELECT
+ * alone held that long is MENU, and SELECT then START is the chord: hold
+ * SELECT on its own first, as an unlock's SELECT+START presses both and so
+ * never goes home. */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -39,6 +43,12 @@
 #include ZYHOME_INPUT_H
 
 static const dev_input g_input = ZYHOME_INPUT;
+
+/* SELECT alone held is MENU where the build says there is no FN key (the
+ * R36H on the R36S build, mk/cross.mk); 0 everywhere else */
+#ifndef ZYHOME_SELECT_MENU_MS
+#define ZYHOME_SELECT_MENU_MS 0
+#endif
 
 #define MAX_PADS          8
 #define PORT_GRACE_MS     8000
@@ -198,6 +208,7 @@ int main(void)
 	}
 
 	zychord_init(&c);
+	zychord_select_hold(&c, ZYHOME_SELECT_MENU_MS);
 	for (;;) {
 		struct input_event ev[32];
 		int wait = zychord_wait(&c, now_ms());
@@ -213,7 +224,8 @@ int main(void)
 
 					if (ev[k].type != EV_KEY || ev[k].value == 2) continue;
 					if ((b = zychord_btn_of(&g_input, ev[k].code)) == ZC_NONE) continue;
-					zychord_key(&c, b == ZC_MENU, ev[k].value != 0, now_ms());
+					if (b == ZC_SELECT) zychord_select(&c, ev[k].value != 0, now_ms());
+					else zychord_key(&c, b == ZC_MENU, ev[k].value != 0, now_ms());
 				}
 		}
 		if (zychord_due(&c, now_ms())) go_home();

@@ -2738,18 +2738,33 @@ static unsigned g_sel_acts;
  * made for the frame loop, and their keys as the launcher said them */
 static mchord   g_mc;
 static unsigned g_mc_acts;
+/* SELECT's hold read as MENU (chord.h): a chord taken under it, so the menu
+ * stays shut as it is let go, and whether the hold was on at the last poll */
+static bool     g_sel_mc, g_sel_held_was;
 
 static uint32_t sel_poll(uint32_t pad, uint32_t pressed, uint32_t *give)
 {
 	const uint32_t view = chord_view(&g_sel, pad, g_sel_pad, pressed, g_sel_live);
 	chord_out o = chord_turn(&g_sel, view, g_sel_was,
 	                         diatom_port_now_us() / 1000, g_sel_live);
-	const uint32_t mine = mchord_poll(&g_mc, pad, pressed, &g_mc_acts);
+	const unsigned mc_before = g_mc_acts;
+	/* The hold is MENU: its chords see the key where the handheld has one */
+	const uint32_t menu_pad = pad | (o.menu_held ? DIATOM_BIT(DIATOM_BTN_MENU) : 0);
+	const uint32_t mine = mchord_poll(&g_mc, menu_pad, pressed, &g_mc_acts);
 
 	g_sel_was = view;
 	g_sel_pad = pad;
 	g_sel_acts |= o.acts;
 	g_sel_took |= o.took;
+	if (o.menu_held && !g_sel_held_was) g_sel_mc = false;
+	if (o.menu_held && g_mc_acts != mc_before) g_sel_mc = true;
+	/* SELECT alone held to the hold (a port that defines it): MENU, held,
+	 * its chords the key's as above; the menu opens as SELECT is let go
+	 * unless one of them took it, read at the next turn's MENU check as a
+	 * pause the game did not ask for. Standalone has no menu, and a hold
+	 * there stays nothing. */
+	if (o.menu && !g_sel_mc && diatom_proto_active()) g_pause_requested = true;
+	g_sel_held_was = o.menu_held;
 	*give = o.give & ~mine;
 	return o.hide | mine;
 }
@@ -2778,6 +2793,7 @@ static void sel_reset(uint32_t pad)
 	g_sel_was = g_sel_pad = pad;
 	g_sel_acts = 0;
 	g_sel_took = 0;
+	g_sel_mc = g_sel_held_was = false;
 	mchord_restart(&g_mc, pad);
 	g_mc_acts = 0;
 	diatom_env_poll_hook(sel_poll);

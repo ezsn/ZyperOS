@@ -40,3 +40,6 @@ __pycache__/
 
 # Design specs and plans stay on my computer, not in the repo
 docs/superpowers/
+
+# Cross builds (mk/cross.mk BUILD=build-<device>)
+/build-*/

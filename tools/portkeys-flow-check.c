@@ -59,6 +59,8 @@ static int jack = -1;
 /* The handheld's MENU and battery's empty voltage (portkeys.c's, from its
  * profile): the Pixel 2's */
 static int menu_code = PK_BTN_MENU, batt_empty_mv = PX2_BATT_EMPTY_MV;
+/* portkeys.c's SELECT, for its hold (off on the Pixel 2's profile) */
+static int select_code = BTN_SELECT;
 static struct { int fd, pidfd; uint32_t crtc; } G = { -1, -1, 0 };
 static int64_t wall_us, mono_ms, clocks[8], times[8];
 static int calls, limit, steps, repeats, reads[3], queries, closes, waits[8];
@@ -811,6 +813,39 @@ int main(void)
 		run_loop();
 		ck(lock_shows == 1 && queries == 0, "no lock over this port (nothing on its display): nothing resynced");
 	}
+	/* SELECT alone held two seconds is MENU, held (the R36H's,
+	 * pkkeys_select_hold), and the in-game menu opens as it is let go
+	 * (pkkeys_menu_tapped), as MENU tapped does; a button pressed with it
+	 * makes it a chord, which opens nothing. A release queued for later
+	 * (the harness queues events ahead) would defer the hold, so the
+	 * let-go comes in a pass of its own, as the kernel's does. */
+	reset(); has_menu[0] = true; ready = 1; limit = 2;
+	pkkeys_select_menu(&K, true, 2000);
+	times[1] = 1500;
+	put(0, 1000000, EV_KEY, PKHOT_BTN_SELECT, 1);
+	run_loop();
+	ck(menu_shows == 0, "SELECT held under 2 s: no menu");
+	put(0, 1600000, EV_KEY, PKHOT_BTN_SELECT, 0);
+	calls = 0; limit = 1; n = 1; clocks[0] = 1600100; times[0] = 1600;
+	run_loop();
+	ck(menu_shows == 0, "and let go: nothing");
+	reset(); has_menu[0] = true; ready = 1; limit = 2;
+	pkkeys_select_menu(&K, true, 2000);
+	times[1] = 3001;                 /* the second pass, 2.001 s in */
+	put(0, 1000000, EV_KEY, PKHOT_BTN_SELECT, 1);
+	run_loop();
+	ck(menu_shows == 0, "SELECT alone held 2 s: MENU, the menu waits for the let-go");
+	put(0, 3100000, EV_KEY, PKHOT_BTN_SELECT, 0);
+	calls = 0; limit = 1; n = 1; clocks[0] = 3100100; times[0] = 3100;
+	run_loop();
+	ck(menu_shows == 1, "SELECT let go after the hold: the in-game menu once");
+	reset(); has_menu[0] = true; ready = 1; limit = 2;
+	pkkeys_select_menu(&K, true, 2000);
+	times[1] = 3001;
+	put(0, 1000000, EV_KEY, PKHOT_BTN_SELECT, 1);
+	put(0, 1000010, EV_KEY, BTN_START, 1);
+	run_loop();
+	ck(menu_shows == 0, "SELECT+START held: a chord, no menu");
 	/* A plug in or out is the jack's switch, read with the keys: one change
 	 * of output for the pass that read it, and the boost's clock runs after
 	 * every pass, a pass with nothing read too */

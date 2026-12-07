@@ -44,6 +44,16 @@ static void menu_edge(inengine *e, const ie_sink *s, bool down)
 	}
 }
 
+/* The host's own MENU: the same, from src/platform.c's SELECT hold, and from
+ * the host as another source, so what is held and let go is the hand's as a
+ * key's is (the hotkeys' capture screen reads it) */
+static void source(inengine *e, const ie_sink *s, in_button b, int src, bool down);
+
+void ie_menu_virtual(inengine *e, const ie_sink *s, bool down)
+{
+	source(e, s, IN_MENU, IE_SRC_HOST, down);
+}
+
 /* A volume key: brightness under MENU where the handheld has no keys of its
  * own for it; let go as whatever it went down as, so MENU let go first leaves
  * no brightness key stuck down */

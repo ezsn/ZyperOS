@@ -41,7 +41,7 @@
 
 /* Where a press comes from: the handheld's own keys, a keyboard or desk
  * mode, a stick */
-enum { IE_SRC_PAD, IE_SRC_KEYS, IE_SRC_STICK_L, IE_SRC_STICK_R };
+enum { IE_SRC_PAD, IE_SRC_KEYS, IE_SRC_STICK_L, IE_SRC_STICK_R, IE_SRC_HOST };
 
 /* What the engine says, as it goes */
 typedef struct {
@@ -96,6 +96,12 @@ void ie_axis(inengine *e, int code, int value, int min, int max, int flat);
  * read's) each stick taken as a whole */
 void ie_abs(inengine *e, int code, int value);
 void ie_sync(inengine *e, const ie_sink *s);
+
+/* MENU held or let go by the host's own rule instead of a key of its own (the
+ * R36H's SELECT held, src/platform.c): held like the key, so the chords under
+ * it are judged as MENU's, and pressed as it is let go unless a chord was
+ * made under it, as the key is */
+void ie_menu_virtual(inengine *e, const ie_sink *s, bool down);
 
 /* The buttons the hand holds for a press of `b` on `p`, into `out` (two at
  * most), how many: `b` itself, but for brightness made of MENU and a volume

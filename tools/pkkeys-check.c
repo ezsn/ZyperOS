@@ -77,6 +77,7 @@ typedef struct {
 	int       opened;           /* how often it opened */
 	int       buzzes;           /* how often portkeys would buzz for it (pk_buzz_pct) */
 	int       buzz_pct;         /* and at what share, the last time */
+	int       menus;            /* SELECT's hold became MENU (pkkeys_select_hold) */
 } rig;
 
 /* What portkeys's press() and boost_clock() hand boost_buzz: each step's and
@@ -132,6 +133,7 @@ static void pass(rig *r, const pk_key *ev, int n, int64_t cutoff)
 
 	take(r, s, pkkeys_pass(&r->k, ev, n, cutoff, r->now, s, 32));
 	take(r, s, pkkeys_tick(&r->k, r->now, s, 32));
+	if (pkkeys_select_hold(&r->k, r->now)) r->menus++;
 	if (r->bo) {
 		int kind;
 
@@ -1963,6 +1965,132 @@ static void the_menu_chords(void)
 	   "the lock moved to R2 is MENU+R2, the screenshot kept on L1");
 }
 
+/* SELECT alone held two seconds is MENU where the handheld has no FN key
+ * (the R36H): tools/portkeys.c sets pkkeys_select_menu from the profile. At
+ * the hold SELECT is MENU, held, so a button under it after that is MENU's
+ * chord; its own press comes on the let-go (pkkeys_menu_tapped), as MENU's
+ * does. A button under it before the hold makes it a chord, a short hold is
+ * the game's as before, and the hold is off elsewhere. */
+static void the_select_hold(void)
+{
+	rig r;
+	pk_key e;
+	int l1;
+
+	/* Off by default: the launcher's screens and Diatom do their own */
+	rig_init(&r, 4, 7);
+	r.now = 1000;
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 3000);
+	ck(r.menus == 0 && !r.k.menu_held, "SELECT 3 s with the hold off is nothing");
+
+	/* On: MENU held at 2 s, its own press on the let-go, once a hold */
+	rig_init(&r, 4, 7);
+	pkkeys_select_menu(&r.k, true, 2000);
+	r.now = 1000;
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 1999);
+	ck(r.menus == 0 && !r.k.menu_held, "SELECT: no MENU before 2 s");
+	run_to(&r, r.now + 1);
+	ck(r.menus == 1 && r.k.menu_held, "SELECT held 2 s: MENU held");
+	ck(!pkkeys_menu_tapped(&r.k), "and nothing opened yet");
+	run_to(&r, r.now + 1000);
+	ck(r.menus == 1 && !pkkeys_menu_tapped(&r.k), "one MENU a hold, not every wakeup");
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 0);
+	pass(&r, &e, 1, INT64_MAX);
+	ck(pkkeys_menu_tapped(&r.k) && !r.k.menu_held, "SELECT let go after the hold: the menu, once");
+	run_to(&r, r.now + 1000);
+	ck(!pkkeys_menu_tapped(&r.k) && !r.k.menu_held, "and nothing more");
+
+	/* A short hold is still the game's */
+	rig_init(&r, 4, 7);
+	pkkeys_select_menu(&r.k, true, 2000);
+	r.now = 1000;
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 500);
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 0);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 3000);
+	ck(r.menus == 0 && !r.k.menu_held && !pkkeys_menu_tapped(&r.k),
+	   "SELECT held 0.5 s: no MENU, no menu");
+
+	/* A button pressed under it before the hold makes it a chord: no MENU
+	 * at 2 s, and no menu on the let-go */
+	rig_init(&r, 4, 7);
+	pkkeys_select_menu(&r.k, true, 2000);
+	r.now = 1000;
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 500);
+	e = ev(r.now * 1000, EVC_BTN_START, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 3000);
+	ck(r.menus == 0 && !r.k.menu_held, "SELECT+START: a chord, no MENU");
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 0);
+	pass(&r, &e, 1, INT64_MAX);
+	ck(!pkkeys_menu_tapped(&r.k), "and let go: no menu");
+
+	/* A button pressed within the lead is pressed with it: a chord */
+	rig_init(&r, 4, 7);
+	pkkeys_select_menu(&r.k, true, 2000);
+	r.now = 1000;
+	e = ev(r.now * 1000, EVC_BTN_START, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 50);
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 3000);
+	ck(r.menus == 0 && !r.k.menu_held, "START then SELECT within 100 ms: a chord, no MENU");
+
+	/* A button held from long before is the game's, not a chord: play goes
+	 * on and SELECT still becomes MENU */
+	rig_init(&r, 4, 7);
+	pkkeys_select_menu(&r.k, true, 2000);
+	r.now = 1000;
+	e = ev(r.now * 1000, EVC_BTN_DPAD_RIGHT, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 1000);
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 1000);
+	ck(r.menus == 0 && !r.k.menu_held, "d-pad held, SELECT: nothing before 2 s");
+	run_to(&r, r.now + 1000);
+	ck(r.menus == 1 && r.k.menu_held, "d-pad held from before, SELECT 2 s: MENU held");
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 0);
+	pass(&r, &e, 1, INT64_MAX);
+	ck(pkkeys_menu_tapped(&r.k), "and its menu on the let-go");
+
+	/* A shoulder under the held MENU is MENU's chord (the screenshot),
+	 * and takes the press: no menu on the let-go */
+	rig_init(&r, 4, 7);
+	pkkeys_select_menu(&r.k, true, 2000);
+	pkkeys_menu_keys(&r.k, IN_L1, IN_L2);
+	l1 = dev_code_of(r.k.in, IN_L1);
+	r.now = 1000;
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	run_to(&r, r.now + 2000);
+	ck(r.k.menu_held, "hold, then L1: MENU is held");
+	e = ev(r.now * 1000, l1, 1);
+	pass(&r, &e, 1, INT64_MAX);
+	e = ev(r.now * 1000, l1, 0);
+	pass(&r, &e, 1, INT64_MAX);
+	e = ev(r.now * 1000, EVC_BTN_SELECT, 0);
+	pass(&r, &e, 1, INT64_MAX);
+	ck(pkkeys_menu_acts(&r.k) == 1u << MK_SHOT && !pkkeys_menu_tapped(&r.k),
+	   "MENU+L1 under the hold: the screenshot, no menu");
+
+	/* MENU's own tap is unchanged */
+	rig_init(&r, 4, 7);
+	pkkeys_select_menu(&r.k, true, 2000);
+	r.now = 1000;
+	tap(&r, PK_BTN_MENU, 80);
+	ck(pkkeys_menu_tapped(&r.k) && r.menus == 0, "MENU tap: the menu, as before");
+}
+
 int main(void)
 {
 	the_ladder();
@@ -1972,6 +2100,7 @@ int main(void)
 	the_clock();
 	the_resync();
 	the_menu_tap();
+	the_select_hold();
 	the_brick();
 	the_log();
 	the_database(false);

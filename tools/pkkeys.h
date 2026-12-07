@@ -90,6 +90,17 @@ typedef struct {
 	 * and a tap when it is let go still armed. menu_tapped is that tap, for
 	 * pkkeys_menu_tapped to take. */
 	bool menu_armed, menu_tapped;
+	/* SELECT alone held select_menu_ms is MENU, for a handheld with no FN
+	 * key (the R36H on the R36S build: the profile's select_hold_menu).
+	 * Off by default. A button pressed under it before the hold makes it a
+	 * chord, as Diatom has it; at the hold SELECT is MENU, held, and its
+	 * press comes on the let-go (menu_tapped), unless a chord took it. */
+	bool select_menu;
+	int  select_menu_ms;
+	bool sel_held, sel_armed, sel_fired;
+	bool sel_menu;               /* the MENU held is SELECT's own hold */
+	int64_t sel_down_ms;
+	int64_t sel_other_ms;        /* when a button besides SELECT last went down */
 	struct {
 		bool    down;
 		bool    bright;          /* went down under MENU: a brightness key until let go */
@@ -108,6 +119,19 @@ void pkkeys_reset(pkkeys *k);
  * the launcher's MENU > System > Hotkeys), IN_NONE for none */
 void pkkeys_use(pkkeys *k, const dev_input *in);
 void pkkeys_menu_keys(pkkeys *k, in_button shot, in_button lock);
+
+/* SELECT alone held `ms` is MENU where the handheld has no FN key (the R36H on
+ * the R36S build): on, and the hold's length. Off clears a hold in progress.
+ * Other handhelds leave it off. */
+void pkkeys_select_menu(pkkeys *k, bool on, int ms);
+/* The hold reached its length and was alone: SELECT is MENU now, held, so
+ * the buttons under it are MENU's chords and a volume key the backlight, and
+ * MENU's own press comes as SELECT is let go (pkkeys_menu_tapped) unless a
+ * chord took it. Events still waiting for their pass defer it. */
+bool pkkeys_select_hold(pkkeys *k, int64_t now_ms);
+/* A resync found SELECT down (or up): a held SELECT is not a new press, and
+ * what else is down is unknown, so nothing arms until it is pressed again. */
+void pkkeys_select_state(pkkeys *k, bool down);
 
 /* Filter before buffering: only MENU, the volume keys, the brightness keys
  * where the handheld has them and MENU's chords' buttons, their presses and

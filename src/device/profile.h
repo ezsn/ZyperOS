@@ -45,6 +45,10 @@ typedef struct {
 	bool home_chord;
 	/* L2+R2 flashes the battery's level on lights of the device's own */
 	bool battery_chord;
+	/* SELECT alone held two seconds opens MENU, for a handheld with no FN
+	 * key (the R36H on the R36S's build, 2026-12-06): SELECT's own press
+	 * waits for the let-go, so a short press still does what it did. */
+	bool select_hold_menu;
 	/* The pages say beside the d-pad that the left stick moves as it does,
 	 * by its click's name (L3): the R36S's. Its input's left stick is the
 	 * d-pad's (dev_input), which tools/inmodel-check.c holds it to */

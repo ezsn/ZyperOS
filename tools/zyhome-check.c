@@ -12,7 +12,8 @@ static int fails;
 #define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); fails++; } } while (0)
 
 /* The table's MENU and START are the codes it maps to them, and nothing
- * else it sends is either */
+ * else it sends is either; SELECT is its own (the R36H's hold turns it into
+ * MENU at run time, not here) */
 static void table(const char *name, const dev_input *in, int menu, int start)
 {
 	char m[96];
@@ -22,9 +23,12 @@ static void table(const char *name, const dev_input *in, int menu, int start)
 	CHECK(zychord_btn_of(in, menu) == ZC_MENU, m);
 	snprintf(m, sizeof m, "%s: START is its table's code", name);
 	CHECK(zychord_btn_of(in, start) == ZC_START, m);
+	snprintf(m, sizeof m, "%s: SELECT is its own", name);
+	CHECK(zychord_btn_of(in, EVC_BTN_SELECT) == ZC_SELECT, m);
 	for (i = 0; i < in->n_keys; i++)
 		if (in->keys[i].code != menu && in->keys[i].code != start &&
-		    zychord_btn_of(in, in->keys[i].code) != ZC_NONE) others++;
+		    (zychord_btn_of(in, in->keys[i].code) == ZC_MENU ||
+		     zychord_btn_of(in, in->keys[i].code) == ZC_START)) others++;
 	snprintf(m, sizeof m, "%s: no other key is MENU or START", name);
 	CHECK(!others, m);
 }
@@ -40,8 +44,8 @@ int main(void)
 	table("brick", &brick, EVC_BTN_MODE, EVC_BTN_START);
 	table("r36s", &r36s, EVC_BTN_MODE, EVC_BTN_START);
 	table("smartpro", &sp, EVC_BTN_MODE, EVC_BTN_START);
-	CHECK(zychord_btn_of(&brick, EVC_BTN_THUMBL) == ZC_NONE && zychord_btn_of(&brick, EVC_BTN_SELECT) == ZC_NONE,
-	      "brick: F1 and SELECT are neither");
+	CHECK(zychord_btn_of(&brick, EVC_BTN_THUMBL) == ZC_NONE && zychord_btn_of(&brick, EVC_BTN_SELECT) == ZC_SELECT,
+	      "brick: F1 is neither, SELECT is its own (L3 untouched)");
 	CHECK(zychord_btn_of(&px2, EVC_BTN_MODE) == ZC_NONE, "pixel2: BTN_MODE is not its MENU");
 
 	zychord_init(&c);
@@ -74,6 +78,43 @@ int main(void)
 	zychord_key(&c, false, false, 30400);
 	CHECK(!zychord_due(&c, 32000), "a tap of both does nothing");
 	zychord_key(&c, true, false, 30500);
+
+	/* The R36H, with no FN key: SELECT alone held two seconds is MENU, and
+	 * START under it the chord */
+	zychord_init(&c);
+	zychord_select_hold(&c, 2000);
+	zychord_select(&c, true, 0);
+	CHECK(zychord_wait(&c, 0) == 2000, "SELECT alone: the hold's deadline wakes it");
+	CHECK(!zychord_due(&c, 1999), "SELECT alone: no MENU before 2 s");
+	CHECK(!zychord_due(&c, 2000), "at 2 s it is MENU, the chord not started");
+	zychord_key(&c, false, true, 2500);
+	CHECK(!zychord_due(&c, 3499), "START then: the chord counts from START");
+	CHECK(zychord_due(&c, 3500), "SELECT 2 s, then START a second: home");
+	zychord_key(&c, false, false, 3600);
+	CHECK(!zychord_due(&c, 9000), "once while SELECT is held");
+	zychord_select(&c, false, 9500);
+	zychord_select(&c, true, 9600);
+	zychord_key(&c, false, true, 11500);
+	CHECK(!zychord_due(&c, 14000), "SELECT let go and pressed with START under it: no MENU");
+
+	/* An unlock's pair, pressed together, never goes home: START was
+	 * already down when SELECT came, so its hold is no MENU */
+	zychord_init(&c);
+	zychord_select_hold(&c, 2000);
+	zychord_key(&c, false, true, 0);
+	zychord_select(&c, true, 5);
+	CHECK(zychord_wait(&c, 100) == -1, "SELECT+START: no hold deadline");
+	CHECK(!zychord_due(&c, 9000), "a pair held: no home");
+	zychord_key(&c, false, false, 9100);
+	zychord_select(&c, false, 9200);
+
+	/* A SELECT held a moment then let go is nothing either */
+	zychord_init(&c);
+	zychord_select_hold(&c, 2000);
+	zychord_select(&c, true, 0);
+	zychord_select(&c, false, 1990);
+	zychord_key(&c, false, true, 2000);
+	CHECK(!zychord_due(&c, 4000), "SELECT let go before its hold: nothing");
 
 	if (fails) return 1;
 	printf("zyhome: chord ok\n");

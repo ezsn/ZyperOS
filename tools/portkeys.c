@@ -226,6 +226,11 @@ extern const device_profile ZYPEROS_PROFILE;
  * BTN_MODE on the Brick; and its battery's empty voltage, in mV (its
  * profile's batt_empty_mv). tools/portkeys-flow-check.c has its own. */
 static int menu_code = PK_BTN_MENU, batt_empty_mv;
+/* SELECT alone held this long opens MENU where the handheld's profile says
+ * so (the R36H on the R36S build, src/device/profile.h's select_hold_menu):
+ * the launcher's and Diatom's 2 s. Its code, by the same table (main). */
+#define PK_SELECT_MENU_MS 1000
+static int select_code = -1;
 
 #define CARD       "/dev/dri/card0"
 #define PANEL_S    0.625f            /* the panel's pixels per launcher unit */
@@ -2900,6 +2905,7 @@ static void mk_keys_load(void)
 	pk_menu_keys_load(db, &t);
 	pkkeys_use(&K, &DEV.input);
 	pkkeys_menu_keys(&K, hk_button(t.key[MK_SHOT]), hk_button(t.key[MK_LOCK]));
+	pkkeys_select_menu(&K, DEV.chords.select_hold_menu, PK_SELECT_MENU_MS);
 	fprintf(stderr, "portkeys: MENU's chords: +%s the screenshot, +%s the lock, %u ms to unlock\n",
 	        hk_key_name(t.key[MK_SHOT]), hk_key_name(t.key[MK_LOCK]), t.hold_ms);
 }
@@ -3633,6 +3639,7 @@ static void resync_devices(bool *plugged)
 			}
 			if (has_menu[i]) {
 				pkkeys_menu_state(&K, K.menu_held || (menu_code >= 0 && HAS(down, menu_code)));
+				pkkeys_select_state(&K, select_code >= 0 && HAS(down, select_code));
 				/* and SELECT's rule from what is down now (pkhot_resync) */
 				pkhot_resync(&HOT, pad_held(down));
 				vpad_resync();
@@ -3653,6 +3660,7 @@ int main(int argc, char **argv)
 	const int bright_code = dev_code_of(&DEV.input, IN_BRIGHTUP);
 
 	menu_code = dev_code_of(&DEV.input, IN_MENU);
+	select_code = dev_code_of(&DEV.input, IN_SELECT);
 	batt_empty_mv = DEV.batt_empty_mv;
 
 	/* --follow PID first, from launch.sh for a program MP4 plays on over
@@ -3924,13 +3932,21 @@ int main(int argc, char **argv)
 		unreliable |= lost_menu || lost_vol;
 		if (unreliable || !keys_pass(keys, nk, cutoff)) resync_devices(&plugged);
 
-		/* MENU on its own: the in-game menu, over a port that has one
-		 * (menu_show). What was pressed while it was up was the launcher's,
-		 * POWER and the volume keys too, so this side's keys start again
-		 * from what is down now. */
-		if (pkkeys_menu_tapped(&K) && !vpad_home && menu_show()) {
-			power_drain();
-			resync_devices(&plugged);
+		/* MENU on its own, or SELECT held to the hold where the handheld
+		 * has no FN (the R36H): the key's press comes on the let-go
+		 * (pkkeys_menu_tapped), so the in-game menu, over a port that
+		 * has one (menu_show), opens then; SELECT is MENU held from the
+		 * hold on, its chords and the backlight judged as the key's.
+		 * What was pressed while the menu was up was the launcher's,
+		 * POWER and the volume keys too, so this side's keys start
+		 * again from what is down now. */
+		{
+			(void)pkkeys_select_hold(&K, now_ms());
+
+			if (pkkeys_menu_tapped(&K) && !vpad_home && menu_show()) {
+				power_drain();
+				resync_devices(&plugged);
+			}
 		}
 		/* MENU's chords (src/menukeys.h): the screenshot, the lock */
 		{

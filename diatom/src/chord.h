@@ -25,6 +25,12 @@
  *       and a shoulder pressed after that, before any other button, is still
  *       a hotkey, so a player who holds SELECT and then finds R1 saves.
  *
+ * A port that defines DIATOM_SELECT_MENU_MS (the R36S's, for the R36H, a
+ * handheld with no FN key) replaces that last rule: SELECT alone held that
+ * long opens MENU, and SELECT never reaches the game for that hold. A short
+ * press is still the game's as it is let go, so a system that maps SELECT
+ * loses only a SELECT held past the hold, which a player makes to open MENU.
+ *
  * Once another button has made a SELECT the game's, the shoulders are the
  * game's too until SELECT is let go. A system with no SELECT (the N64, the
  * PICO-8) loses nothing: a SELECT given late reaches a core that ignores it.
@@ -96,6 +102,11 @@ typedef struct {
 	uint32_t give;        /* buttons the core sees held, though they are not */
 	uint32_t took;        /* shoulders that went down this turn as a chord */
 	unsigned acts;        /* the acts this turn, 1 << chord_act */
+	bool     menu_held;   /* SELECT alone is past DIATOM_SELECT_MENU_MS: it
+	                       * is MENU, held, and the chords under it are
+	                       * MENU's (a port that defines the hold) */
+	bool     menu;        /* SELECT was let go inside that hold: open MENU,
+	                       * unless a chord under it took the press */
 } chord_out;
 
 /* A fresh start for SELECT, with the keys from the start (the shoulders'

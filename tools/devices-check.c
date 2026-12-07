@@ -222,8 +222,9 @@ static void r36s(void)
 	   "r36s: a 640x480 panel, not turned");
 	ck(near(p->screen.active_w_mm, 70.0f) && near(p->screen.active_h_mm, 52.5f), "r36s: 3.5 in of glass at 4:3");
 	ck(p->chords.bright == DEV_BRIGHT_MENU_VOL && p->chords.menu_on_release && !p->chords.lr2_taps &&
-	   p->chords.home_chord && !p->chords.battery_chord,
-	   "r36s: brightness on FN+VOL, FN on release, Home, one light that cannot flash four levels so L2/R2 plain keys");
+	   p->chords.home_chord && !p->chords.battery_chord && p->chords.select_hold_menu,
+	   "r36s: brightness on FN+VOL, FN on release, Home, one light that cannot flash four levels so L2/R2 plain keys, "
+	   "and SELECT held two seconds opens MENU (the R36H's build has no FN)");
 	ck(p->side_lights == ((1u << LP_BAR) | (1u << LP_LOW) | (1u << LP_DONE) | (1u << LP_CHEER)),
 	   "r36s: its one light, red or green, shows the charging, the low battery, files and covers and the "
 	   "sparkle; not Battery Level's four steps or the volume's eight");

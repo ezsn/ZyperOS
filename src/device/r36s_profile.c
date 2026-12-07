@@ -78,6 +78,7 @@ const device_profile device_profile_r36s = {
 		.lr2_taps = false,
 		.home_chord = true,
 		.battery_chord = false,
+		.select_hold_menu = true,
 		.stick_dpad = true,
 	},
 	.input = R36S_INPUT,

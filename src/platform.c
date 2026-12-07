@@ -283,6 +283,84 @@ static void (*g_menu_run)(in_state *st, in_button b);
 static inengine g_in;
 static void (*g_battery)(void);
 
+/* ---- SELECT held: MENU on a handheld with no FN key ------------------------
+ *
+ * The R36H is an R36S with no FN key (its profile's select_hold_menu). SELECT
+ * alone held SEL_MENU_MS is MENU: held from that turn, so a button pressed
+ * while it is still down is MENU's chord (MENU+L1 a screenshot, MENU+L2 the
+ * lock, MENU+VOL the backlight), and pressed as it is let go, as FN is
+ * (menu_on_release). SELECT's own press waits for the let-go, so a short
+ * press is still SELECT's (MP4 on the home, a hotkey's holder in a game) and
+ * nothing opens on the way to the hold. A button pressed under SELECT before
+ * the hold makes it a chord as before, and no MENU. */
+#define SEL_MENU_MS 1000u
+
+static inengine *engine(void);
+static ie_sink sink_of(in_state *st);
+
+static bool   g_sel_wait;    /* SELECT down, its press not said yet */
+static bool   g_sel_chorded; /* a button went down under it: no SELECT, no MENU */
+static bool   g_sel_menu;    /* MENU held for this SELECT */
+static Uint32 g_sel_down;    /* when it went down */
+
+/* MENU as FN would be: held, or let go and its press said */
+static void select_menu(in_state *st, bool down)
+{
+	const ie_sink s = sink_of(st);
+
+	ie_menu_virtual(engine(), &s, down);
+}
+
+static void select_edge(in_state *st, bool down)
+{
+	int b;
+
+	if (down) {
+		/* A let-go that was never read: MENU first, not left held */
+		if (g_sel_menu) {
+			g_sel_menu = false;
+			select_menu(st, false);
+		}
+		g_sel_wait = true;
+		g_sel_chorded = false;
+		g_sel_down = SDL_GetTicks();
+		for (b = 0; b < IN_COUNT; b++)
+			if (b != IN_SELECT && st->down[b]) { g_sel_chorded = true; break; }
+		if (!st->down[IN_SELECT]) {
+			st->down_since[IN_SELECT] = g_sel_down;
+			st->last_repeat[IN_SELECT] = 0;
+		}
+		st->down[IN_SELECT] = true;
+		return;
+	}
+	st->down[IN_SELECT] = false;
+	if (g_sel_menu) {
+		/* MENU let go: its own press, unless a chord was made under it */
+		g_sel_menu = false;
+		select_menu(st, false);
+	} else if (g_sel_wait && !g_sel_chorded) {
+		st->pressed[IN_SELECT] = true;
+	}
+	g_sel_wait = false;
+}
+
+static void select_tick(in_state *st)
+{
+	if (!plat_profile()->chords.select_hold_menu) return;
+	if (g_sel_menu) {
+		/* A let-go that no event said (a resync): MENU is let go here */
+		if (!st->down[IN_SELECT]) {
+			g_sel_menu = false;
+			select_menu(st, false);
+		}
+		return;
+	}
+	if (!g_sel_wait || g_sel_chorded) return;
+	if (SDL_GetTicks() - g_sel_down < SEL_MENU_MS) return;
+	g_sel_menu = true;
+	select_menu(st, true);
+}
+
 void plat_set_menu_keys(bool (*take)(in_button b), void (*run)(in_state *st, in_button b))
 {
 	g_menu_take = take;
@@ -363,11 +441,14 @@ void plat_in_begin(in_state *st)
 	const ie_sink s = sink_of(st);
 
 	ie_poll_begin(engine(), &s);
+	select_tick(st);
 }
 
 void plat_menu_forget(void)
 {
 	ie_forget(engine());
+	g_sel_wait = false;
+	g_sel_menu = false;
 }
 
 static bool g_menu_again;
@@ -465,6 +546,11 @@ void plat_grab_frame(SDL_Renderer *r, const plat_under *under)
 void plat_set_btn(in_state *st, in_button b, bool down)
 {
 	if (b == IN_NONE) return;
+	if (b == IN_SELECT && plat_profile()->chords.select_hold_menu) {
+		select_edge(st, down);
+		return;
+	}
+	if (down && g_sel_wait && b != IN_SELECT) g_sel_chorded = true;
 	if (b == IN_POWER) {
 		if (down && !st->down[b]) {
 			/* Said, and kept across a freeze (klog.h): a POWER that did

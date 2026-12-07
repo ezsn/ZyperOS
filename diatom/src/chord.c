@@ -10,11 +10,23 @@
  *   CS_CHORD  the hotkeys': hidden until let go, the shoulders are hotkeys
  *   CS_HELD   held alone past CHORD_HOLD_MS: seen, held, by the game, and
  *             the shoulders are still hotkeys until another button goes down
- *   CS_GAME   the game's: seen, the shoulders are the game's */
-enum { CS_IDLE, CS_WAIT, CS_CHORD, CS_HELD, CS_GAME };
+ *   CS_GAME   the game's: seen, the shoulders are the game's
+ *   CS_MENU   held alone past DIATOM_SELECT_MENU_MS, where a port defines
+ *             one: MENU, held, its chords judged as the key's until it is let
+ *             go, and the menu opening then unless one of them took it */
+enum { CS_IDLE, CS_WAIT, CS_CHORD, CS_HELD, CS_GAME, CS_MENU };
 
 #define SEL  DIATOM_BIT(DIATOM_BTN_SELECT)
 #define MENU DIATOM_BIT(DIATOM_BTN_MENU)
+
+#ifdef DIATOM_SELECT_MENU_MS
+/* What a hand may already hold when SELECT comes. A game button is a combo
+ * (the soft reset and the like): SELECT joins it at once, as it does when the
+ * two are pressed in one turn. The d-pad and the stick are how a player holds
+ * the pad to play, and they still reach the hold's MENU. */
+#define SEL_COMBO (~(SEL | MENU | DIATOM_BIT(DIATOM_BTN_UP) | DIATOM_BIT(DIATOM_BTN_DOWN) | \
+                     DIATOM_BIT(DIATOM_BTN_LEFT) | DIATOM_BIT(DIATOM_BTN_RIGHT)))
+#endif
 
 /* A press of SELECT let go is given back at least this many turns: one turn
  * is a frame, and fake08 reads the pad on every other frame of a 30 fps
@@ -193,7 +205,11 @@ chord_out chord_turn(chord *c, uint32_t held, uint32_t was, uint64_t now_ms,
 		lead = leads(c, held, pressed, now_ms) & hot & ~c->hidden;
 		/* Pressed together, in one turn: what came with it decides */
 		if ((others & hot) || lead) c->state = CS_CHORD;
-		else if (others) c->state = CS_GAME;
+		else if (others
+#ifdef DIATOM_SELECT_MENU_MS
+		         || (held & SEL_COMBO)
+#endif
+		        ) c->state = CS_GAME;
 		else {
 			c->state = CS_WAIT;
 			c->down_ms = now_ms;
@@ -210,20 +226,41 @@ chord_out chord_turn(chord *c, uint32_t held, uint32_t was, uint64_t now_ms,
 			/* With the other button, in this same turn: from this turn
 			 * on */
 			c->state = CS_GAME;
+#ifdef DIATOM_SELECT_MENU_MS
+		} else if (now_ms - c->down_ms >= DIATOM_SELECT_MENU_MS) {
+			/* Held alone this long: MENU, held. Its chords are judged
+			 * from this turn (main.c gives them the key), and the menu
+			 * opens as SELECT is let go, unless one took the press.
+			 * SELECT is never the game's for this hold, nothing owed. */
+			c->state = CS_MENU;
+			c->held = 0;
+		}
+#else
 		} else if (now_ms - c->down_ms >= CHORD_HOLD_MS) {
 			/* Held alone: the game's, held, from this turn on; a
 			 * shoulder is still a hotkey */
 			c->state = CS_HELD;
 		}
+#endif
 		break;
 	case CS_HELD:
 		if (!(held & SEL)) c->state = CS_IDLE;
 		else if (others & ~hot) c->state = CS_GAME;
 		break;
+	case CS_MENU:
+		/* Let go: MENU's own press, unless a chord under it took it
+		 * (main.c reads which: a shot or a lock) */
+		if (!(held & SEL)) {
+			c->state = CS_IDLE;
+			o.menu = true;
+		}
+		break;
 	default:
 		if (!(held & SEL)) c->state = CS_IDLE;
 		break;
 	}
+
+	o.menu_held = c->state == CS_MENU;
 
 	if (c->state == CS_CHORD || c->state == CS_HELD) {
 		uint32_t t = (pressed & hot) | lead;
@@ -233,7 +270,7 @@ chord_out chord_turn(chord *c, uint32_t held, uint32_t was, uint64_t now_ms,
 		c->hidden |= t;
 	}
 	if (c->state == CS_WAIT) c->held++;
-	if (c->state == CS_WAIT || c->state == CS_CHORD) o.hide |= SEL;
+	if (c->state == CS_WAIT || c->state == CS_CHORD || c->state == CS_MENU) o.hide |= SEL;
 	o.hide |= c->hidden;
 
 	if (c->owed > 0) {
